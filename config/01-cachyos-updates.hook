@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Check if a package removal needs manual review
+When = PreTransaction
+Exec = /usr/local/lib/cachyos-updates/offline-state removal
+AbortOnFail

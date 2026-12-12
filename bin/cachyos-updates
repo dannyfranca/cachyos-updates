@@ -1,0 +1,142 @@
+#!/usr/bin/python3
+import argparse
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+GEAR = ["flatpak", "run", "it.mijorus.gearlever"]
+STATE = Path("/var/lib/cachyos-updates")
+CACHE = Path.home() / ".local/state/cachyos-updates"
+WEEK = 7 * 86400
+DEVEL = ("-git", "-cvs", "-svn", "-bzr", "-darcs", "-always", "-hg", "-fossil")
+
+
+def output(*args, timeout=120):
+    return subprocess.check_output(args, text=True, timeout=timeout).strip()
+
+
+def eligible(candidates, records, now):
+    return sorted(
+        name for item in records
+        if (name := item["Name"]) in candidates
+        and not name.endswith(DEVEL)
+        and item["Version"] == candidates[name][1]
+        and 0 < item["LastModified"] <= now - WEEK
+    )
+
+
+def aur_updates():
+    process = subprocess.run(["paru", "-Qua", "--color", "never"], text=True,
+                             capture_output=True, timeout=120)
+    if process.returncode == 1 and not process.stdout and not process.stderr:
+        return {}
+    if process.returncode:
+        raise RuntimeError(process.stderr or "Paru failed.")
+    candidates = {}
+    for line in process.stdout.splitlines():
+        match = re.fullmatch(r"([a-zA-Z0-9@_+][a-zA-Z0-9@_.+-]*) (\S+) -> (\S+)", line)
+        if match:
+            name, old, new = match.groups()
+            candidates[name] = (old, new)
+        elif line.strip():
+            raise ValueError("Unexpected Paru output. Check paru -Qua.")
+    names = list(candidates)
+    updates = {}
+    for i in range(0, len(names), 40):
+        batch = names[i:i + 40]
+        query = urllib.parse.urlencode({"arg[]": batch}, doseq=True)
+        with urllib.request.urlopen("https://aur.archlinux.org/rpc/v5/info?" + query,
+                                    timeout=30) as response:
+            data = json.load(response)
+        for name in eligible(candidates, data["results"], time.time()):
+            updates[name] = candidates[name]
+    return updates
+
+
+def app_updates():
+    data = json.loads(output(*GEAR, "--list-updates", "--json", timeout=300))
+    if data["schema_version"] != 1:
+        raise ValueError("Check the Gear Lever JSON format.")
+    return [re.sub(r"[^ \w.+()-]", "", item["name"]) for item in data["updates"]]
+
+
+def alert(title, body, review=False):
+    args = ["notify-send", "-a", "CachyOS updates", "-i", "system-software-update"]
+    if review:
+        args += ["-A", "review=Review", "-t", "0"]
+    action = output(*args, "--", title, html.escape(body), timeout=None)
+    if review and action == "review":
+        os.execlp("konsole", "konsole", "--nofork", "--hold", "-e",
+                  str(Path(__file__).resolve()), "review")
+
+
+def review_command(names):
+    return ["paru", "-S", "--aur", "--needed", "--review",
+            "--minimumreleaseage", "7d", "--", *names]
+
+
+def weekly(mode):
+    errors = []
+
+    def check(source, fetch):
+        try:
+            return fetch()
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as err:
+            print(err, file=sys.stderr)
+            errors.append(source + " check failed.")
+            return None
+
+    aur = check("AUR", aur_updates) or {}
+    apps = check("AppImage", app_updates) or []
+    lines = [f"{name}  {old} → {new}" for name, (old, new) in aur.items()]
+    lines += [f"{name} (AppImage)" for name in apps] + errors
+    print("\n".join(lines) or "No eligible updates.")
+    if mode == "notify" and lines:
+        summary = lines if len(lines) <= 8 else lines[:6] + [f"Plus {len(lines)-6} more."]
+        alert("Weekly update review", "\n".join(summary), bool(aur or apps))
+    if mode == "review":
+        if aur and input("Review AUR changes in Paru? [y/N] ").lower() == "y":
+            if subprocess.call(review_command(aur)):
+                print("Paru stopped. Check the dependency ages and errors above.")
+                errors.append("AUR transaction stopped.")
+        if apps and input("Open Gear Lever to review AppImages? [y/N] ").lower() == "y":
+            subprocess.run(GEAR, check=True)
+    return int(bool(errors))
+
+
+def health(now):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    messages = []
+    seen = CACHE / "last-alert"
+    failures = sorted(f.stem for f in STATE.glob("*.failed"))
+    if failures:
+        messages.append("Check the service log for " + ", ".join(failures) + ".")
+    pending = STATE / "pending"
+    if pending.exists() and Path("/system-update").is_symlink():
+        if now - pending.stat().st_mtime >= 72 * 3600:
+            messages.append("Restart when convenient. Updates have waited at least 72 hours.")
+    if not messages:
+        seen.unlink(missing_ok=True)
+        return
+    body = "\n".join(messages)
+    if seen.exists() and seen.read_text() == body and now - seen.stat().st_mtime < 86400:
+        return
+    alert("CachyOS needs attention", body)
+    seen.write_text(body)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=["check", "notify", "review", "health"])
+    mode = parser.parse_args().mode
+    if mode == "health":
+        health(time.time())
+    else:
+        sys.exit(weekly(mode))

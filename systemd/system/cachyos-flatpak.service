@@ -1,0 +1,9 @@
+[Unit]
+Description=Update system Flatpaks
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak update --system --noninteractive -y
+ExecStopPost=/usr/local/lib/cachyos-updates/offline-state result %N

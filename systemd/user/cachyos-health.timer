@@ -1,0 +1,10 @@
+[Unit]
+Description=Check update status each hour
+
+[Timer]
+OnStartupSec=3min
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

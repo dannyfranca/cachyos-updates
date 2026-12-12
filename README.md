@@ -1,0 +1,93 @@
+# CachyOS updates
+
+Prepare a full system update each day. Install it at the next restart or shutdown. Review AUR packages and AppImages once a week.
+
+This is a personal setup for CachyOS with KDE Plasma. Read the scripts before you install them. Keep a separate backup of your data.
+
+## Schedule
+
+| Source | When | Action |
+| --- | --- | --- |
+| Pacman repositories | After boot and daily at 02:00, with up to 45 minutes of delay | Download the full upgrade. Apply it when you restart or shut down. |
+| System Flatpaks | Daily between 03:00 and 03:30 | Install updates automatically. |
+| AUR | Sunday at 09:00 | Show updates if the last AUR change is at least seven days old. Review the build files in Paru. |
+| AppImages | Sunday at 09:00 | Review updates in Gear Lever. |
+| System status | Each hour | Report failures. Remind you once a day if updates have waited 72 hours. |
+
+All times are local. The weekly timer runs after login if you missed it. The system never starts a scheduled restart. Allow time for the update to finish when you shut down.
+
+## Requirements
+
+- Use Btrfs with the root subvolume `@`, an EFI partition at `/boot`, systemd-boot, `sdboot-manage` and mkinitcpio.
+- If Secure Boot is on, use enrolled sbctl keys in the default location. Install `sbsigntools` for `sbverify`.
+- Use the default pacman database and cache paths. Keep `/var/lib/pacman/sync` and `/var/lib` on the same file system. Check all enabled repositories. Each one participates in the upgrade.
+- Install Python 3, Paru with `--minimumreleaseage`, Flatpak, Konsole and `notify-send`. Install [Gear Lever](https://github.com/mijorus/gearlever) with Flatpak. Use a version that supports `--list-updates --json`.
+- Start with a fully updated system. Check [Arch news](https://archlinux.org/news/) and [CachyOS announcements](https://discuss.cachyos.org/) for manual steps. Finish any pending offline update first.
+
+## Install
+
+Close Shelly and Gear Lever. Run these commands as your desktop user.
+
+```sh
+git clone https://github.com/dannyfranca/cachyos-updates.git
+cd cachyos-updates
+./install.sh
+```
+
+The installer uses sudo for the system files. It installs Snapper support first. Then it installs [CachyOS Recovery](https://wiki.cachyos.org/features/cachyos_recovery/) and [pacman-offline](https://github.com/eworm-de/pacman-offline). It checks the recovery files and, with Secure Boot enabled, their signatures. It enables the timers after these checks.
+
+The installer saves the affected desktop settings in `~/.local/state/cachyos-updates/preferences.json`. It disables the Shelly tray, AUR, AppImage and Flatpak views in existing settings. It disables Gear Lever background checks. It sets `MinimumReleaseAge = 7d` in your Paru configuration. Run `./install.sh` again after you pull changes. Use `./install.sh --user-only` to install only the desktop components.
+
+## Check the installation
+
+```sh
+systemctl list-timers pacman-offline-prepare.timer cachyos-flatpak.timer snapper-cleanup.timer
+systemctl --user list-timers cachyos-review.timer cachyos-health.timer
+sudo snapper -c root list
+flatpak run it.mijorus.gearlever --list-installed
+~/.local/bin/cachyos-updates check
+```
+
+At a convenient restart, check that you can open CachyOS Recovery from the boot menu. Return to the normal boot entry. A signature check alone cannot prove that recovery boots on your machine.
+
+## Review updates
+
+Select **Review** in the weekly notification. You can also run `~/.local/bin/cachyos-updates review`. The check command only lists updates. The review command asks before it starts Paru or opens Gear Lever.
+
+- Use Shelly to add or remove repository packages. A pacman transaction cancels a pending offline update. The next check prepares a new one.
+- Use `paru -S --aur --review PACKAGE` for new AUR packages. Inspect the PKGBUILD, patches and install scripts. Paru checks dependencies again and can stop a batch if a dependency is too new. Wait for the next review.
+- The delay uses the AUR modification time. It does not verify upstream downloads. The weekly check omits development packages such as `-git`. Paru exempts these packages from its age check. Review them separately. A frequently updated package can remain on hold. Check `paru -Qua` for pending versions.
+- Integrate each standalone AppImage in Gear Lever and check its update source. Verify the publisher before you approve an update. The seven-day rule applies only to the AUR.
+- Only system Flatpaks update automatically. Restart running apps to use their new versions.
+
+## Offline updates and recovery
+
+The preparation service uses a private copy of the repository databases. Shelly still sees the installed system's database versions. At the next offline upgrade, a service override exchanges the database directories if the pending marker matches the prepared update. Pacman verifies packages with the system signature policy. A hook stops offline transactions that require package removal. Resolve these changes manually with a full system upgrade.
+
+Snap-pac takes root snapshots before and after package transactions. Snapper removes old snapshots. A rollback can recover from a broken installation. It cannot restore files in other subvolumes or reverse the theft of credentials. See the [recovery guide](https://wiki.cachyos.org/features/cachyos_recovery/) before you restore a snapshot.
+
+## Troubleshooting
+
+Use these commands for a failed update. The offline installation log can be in the previous boot.
+
+```sh
+journalctl -u pacman-offline-prepare -u pacman-offline -u cachyos-flatpak --since '7 days ago'
+journalctl --user -u cachyos-review -u cachyos-health --since '7 days ago'
+sudo systemctl start pacman-offline-prepare.service
+```
+
+If a package blocks a full upgrade, check the dependency and the distribution news. Avoid partial upgrades. If preparation has failed, the system can have no pending update. A successful retry clears the corresponding failure report.
+
+## Remove the automation
+
+Run `./uninstall.sh` from this directory. If you installed only the desktop components, run `./uninstall.sh --user-only`. The uninstaller disables the managed timers, cancels pending pacman preparation, removes the service overrides and restores desktop preferences. It keeps recovery, packages, snapshots, the cleanup timer and local state. Check `~/.local/state/cachyos-updates/preferences.previous` if you changed Paru settings after installation.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests
+tests/preferences.sh
+tests/offline.sh
+```
+
+The tests use temporary files. They do not install packages or restart the machine.

@@ -1,0 +1,69 @@
+#!/usr/bin/bash
+set -euo pipefail
+export LC_ALL=C TZ=UTC
+state=/var/lib/cachyos-updates
+live=/var/lib/pacman/sync
+marker=/system-update
+cd "$state"
+
+is_pacman() {
+    [[ $(readlink "$marker") == /var/cache/pacman/pkg ]]
+}
+
+marker_id() {
+    stat -c '%i %y' "$marker"
+}
+
+case "$1" in
+    prepare)
+        mountpoint -q "$live"
+        [[ $(stat -c '%d:%i' "$live") == "$(stat -c '%d:%i' sync)" ]]
+        if is_pacman; then
+            pacman-offline -a
+        else
+            [[ ! -L $marker && ! -e $marker ]]
+            rm -f pending
+        fi
+        rm -f prepared
+        ;;
+    staged)
+        # The upstream package count pipeline can hide a solver failure.
+        pacman --sync --sysupgrade --print >/dev/null
+        if is_pacman; then
+            marker_id > prepared
+            [[ -f pending ]] || touch pending
+        else
+            rm -f pending
+        fi
+        ;;
+    apply)
+        is_pacman || exit 0
+        # Manual pacman-offline runs use the live databases.
+        if [[ -f prepared && $(<prepared) == "$(marker_id)" ]]; then
+            [[ -s sync/core.db && -s sync/extra.db ]]
+            mv --exchange -T sync "$live"
+            rm -f prepared
+        fi
+        touch /run/cachyos-updates-applying
+        ;;
+    removal)
+        if [[ -e /run/cachyos-updates-applying ]]; then
+            echo 'A package removal needs manual review.' >&2
+            exit 1
+        fi
+        ;;
+    result)
+        if [[ $2 == pacman-offline ]]; then
+            rm -f /run/cachyos-updates-applying pending
+        fi
+        if [[ $SERVICE_RESULT == success ]]; then
+            rm -f "$2.failed"
+        else
+            touch "$2.failed"
+            if [[ $2 == pacman-offline-prepare ]] && is_pacman; then
+                pacman-offline -a
+            fi
+        fi
+        ;;
+    *) exit 2 ;;
+esac
