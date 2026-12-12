@@ -15,7 +15,22 @@ echo old > live/core.db
 echo staged > state/sync/core.db
 echo staged > state/sync/extra.db
 ln -s /var/cache/pacman/pkg marker
-TZ=UTC LC_ALL=C stat -c '%i %y' marker > state/prepared
+mkdir commands
+export PATH="$work/commands:$PATH"
+ln -s /usr/bin/true commands/pacman
+bash helper staged
+test -s state/prepared
+test -f state/pending
+touch -d '4 days ago' state/pending
+before=$(stat -c %Y state/pending)
+bash helper staged
+test "$(stat -c %Y state/pending)" == "$before"
+cp state/prepared expected
+echo obsolete > state/prepared
+bash helper apply
+grep -qx old live/core.db
+mv expected state/prepared
+rm applying
 bash helper removal
 bash helper apply
 grep -qx staged live/core.db
@@ -23,6 +38,7 @@ grep -qx old state/sync/core.db
 if bash helper removal; then exit 1; fi
 SERVICE_RESULT=exit-code bash helper result pacman-offline
 test -f state/pacman-offline.failed
+test ! -f state/pending
 bash helper removal
 SERVICE_RESULT=success bash helper result pacman-offline
 test ! -f state/pacman-offline.failed

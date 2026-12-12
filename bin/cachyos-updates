@@ -118,6 +118,8 @@ def health(now):
     failures = sorted(f.stem for f in STATE.glob("*.failed"))
     if failures:
         messages.append("Check the service log for " + ", ".join(failures) + ".")
+    if "pacman-offline" in failures:
+        messages.append("Finish a full system upgrade before you install other packages.")
     pending = STATE / "pending"
     if pending.exists() and Path("/system-update").is_symlink():
         if now - pending.stat().st_mtime >= 72 * 3600:

@@ -76,7 +76,9 @@ journalctl --user -u cachyos-review -u cachyos-health -u cachyos-flatpak --since
 sudo systemctl start pacman-offline-prepare.service
 ```
 
-If a package blocks a full upgrade, check the dependency and the distribution news. Avoid partial upgrades. If preparation has failed, the system can have no pending update. A successful retry clears the corresponding failure report.
+If preparation fails, check the log and retry preparation. A successful retry clears the failure report.
+
+If installation fails, the repository databases can be newer than the installed packages. Stop using Shelly and Paru until you finish a full system upgrade. Check the log and the distribution news. Resolve any dependency or package removal prompt. Then run `sudo pacman -Syu` and restart. The next successful offline installation clears the failure report.
 
 ## Remove the automation
 

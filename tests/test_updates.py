@@ -64,6 +64,7 @@ class Policy(unittest.TestCase):
                 (state / "pacman-offline.failed").touch()
                 health(start + 74 * 3600)
                 self.assertIn("pacman-offline", messages[-1])
+                self.assertIn("full system upgrade", messages[-1])
 
 
 if __name__ == "__main__":
