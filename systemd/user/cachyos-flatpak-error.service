@@ -1,0 +1,6 @@
+[Unit]
+Description=Report a failed Flatpak update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send -a "CachyOS updates" "Flatpak update failed" "Check the user log for cachyos-flatpak.service."

@@ -1,10 +1,11 @@
 [Unit]
+PartOf=graphical-session.target
 Description=Check update status each hour
 
 [Timer]
-OnStartupSec=3min
+OnActiveSec=3min
 OnCalendar=hourly
 Persistent=true
 
 [Install]
-WantedBy=timers.target
+WantedBy=graphical-session.target

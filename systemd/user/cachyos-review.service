@@ -1,4 +1,5 @@
 [Unit]
+After=graphical-session.target
 Description=Check AUR and AppImage updates
 
 [Service]

@@ -8,7 +8,7 @@ helper=/usr/local/lib/cachyos-updates/offline-state
 prepare=/etc/systemd/system/pacman-offline-prepare.service.d/cachyos-updates.conf
 apply=/etc/systemd/system/pacman-offline.service.d/cachyos-updates.conf
 hook=/etc/pacman.d/hooks/01-cachyos-updates.hook
-timers=(pacman-offline-prepare.timer cachyos-flatpak.timer)
+timers=(pacman-offline-prepare.timer)
 
 if [[ $1 == uninstall ]]; then
     [[ -e $state/installed ]]
@@ -16,8 +16,7 @@ if [[ $1 == uninstall ]]; then
     if [[ $(readlink /system-update) == /var/cache/pacman/pkg ]]; then
         pacman-offline -a
     fi
-    rm -f "$prepare" "$apply" "$hook" "$helper" "$state/installed" \
-        /etc/systemd/system/cachyos-flatpak.{timer,service}
+    rm -f "$prepare" "$apply" "$hook" "$helper" "$state/installed"
     systemctl daemon-reload
     exit 0
 fi
@@ -41,7 +40,7 @@ for timer in pacman-offline-reboot.timer pacman-offline-clean-prepare.timer; do
 done
 if [[ ! -e $state/installed ]]; then
     [[ ! -L /system-update && ! -e /system-update ]]
-    for file in "$prepare" "$apply" "$helper" "$hook" /etc/systemd/system/cachyos-flatpak.{service,timer}; do
+    for file in "$prepare" "$apply" "$helper" "$hook"; do
         [[ ! -e $file ]] || { echo "Existing file $file" >&2; exit 1; }
     done
 fi
@@ -74,9 +73,8 @@ install -Dm755 bin/offline-state "$helper"
 install -Dm644 config/01-cachyos-updates.hook "$hook"
 install -Dm644 systemd/system/prepare.conf "$prepare"
 install -Dm644 systemd/system/apply.conf "$apply"
-install -m644 systemd/system/cachyos-flatpak.* /etc/systemd/system/
 systemctl daemon-reload
-systemd-analyze verify pacman-offline-prepare.service pacman-offline.service cachyos-flatpak.timer
+systemd-analyze verify pacman-offline-prepare.service pacman-offline.service
 systemctl enable --now "${timers[@]}"
 systemctl is-enabled "${timers[@]}"
 systemctl list-timers --no-pager "${timers[@]}"

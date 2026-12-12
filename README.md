@@ -14,7 +14,7 @@ This is a personal setup for CachyOS with KDE Plasma. Read the scripts before yo
 | AppImages | Sunday at 09:00 | Review updates in Gear Lever. |
 | System status | Each hour | Report failures. Remind you once a day if updates have waited 72 hours. |
 
-All times are local. The weekly timer runs after login if you missed it. The system never starts a scheduled restart. Allow time for the update to finish when you shut down.
+All times are local. The Flatpak and weekly timers run after login if you missed them. The system never starts a scheduled restart. Allow time for the update to finish when you shut down.
 
 ## Requirements
 
@@ -41,8 +41,8 @@ The installer saves the affected desktop settings in `~/.local/state/cachyos-upd
 ## Check the installation
 
 ```sh
-systemctl list-timers pacman-offline-prepare.timer cachyos-flatpak.timer snapper-cleanup.timer
-systemctl --user list-timers cachyos-review.timer cachyos-health.timer
+systemctl list-timers pacman-offline-prepare.timer snapper-cleanup.timer
+systemctl --user list-timers cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer
 sudo snapper -c root list
 flatpak run it.mijorus.gearlever --list-installed
 ~/.local/bin/cachyos-updates check
@@ -58,7 +58,7 @@ Select **Review** in the weekly notification. You can also run `~/.local/bin/cac
 - Use `paru -S --aur --review PACKAGE` for new AUR packages. Inspect the PKGBUILD, patches and install scripts. Paru checks dependencies again and can stop a batch if a dependency is too new. Wait for the next review.
 - The delay uses the AUR modification time. It does not verify upstream downloads. The weekly check omits development packages such as `-git`. Paru exempts these packages from its age check. Review them separately. A frequently updated package can remain on hold. Check `paru -Qua` for pending versions.
 - Integrate each standalone AppImage in Gear Lever and check its update source. Verify the publisher before you approve an update. The seven-day rule applies only to the AUR.
-- Only system Flatpaks update automatically. Restart running apps to use their new versions.
+- Only system Flatpaks update automatically. The timer runs in your desktop session. Your account needs permission to update system Flatpaks through polkit. Restart running apps to use their new versions.
 
 ## Offline updates and recovery
 
@@ -71,8 +71,8 @@ Snap-pac takes root snapshots before and after package transactions. Snapper rem
 Use these commands for a failed update. The offline installation log can be in the previous boot.
 
 ```sh
-journalctl -u pacman-offline-prepare -u pacman-offline -u cachyos-flatpak --since '7 days ago'
-journalctl --user -u cachyos-review -u cachyos-health --since '7 days ago'
+journalctl -u pacman-offline-prepare -u pacman-offline --since '7 days ago'
+journalctl --user -u cachyos-review -u cachyos-health -u cachyos-flatpak --since '7 days ago'
 sudo systemctl start pacman-offline-prepare.service
 ```
 

@@ -1,4 +1,5 @@
 [Unit]
+After=graphical-session.target
 Description=Report failed updates and pending restarts
 
 [Service]

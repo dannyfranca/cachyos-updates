@@ -1,4 +1,5 @@
 [Unit]
+PartOf=graphical-session.target
 Description=Check system Flatpaks each day
 
 [Timer]
@@ -7,4 +8,4 @@ RandomizedDelaySec=30min
 Persistent=true
 
 [Install]
-WantedBy=timers.target
+WantedBy=graphical-session.target

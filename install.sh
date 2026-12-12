@@ -17,6 +17,6 @@ install -Dm755 bin/cachyos-updates "$HOME/.local/bin/cachyos-updates"
 install -d "$HOME/.config/systemd/user"
 install -m644 systemd/user/* "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
-systemd-analyze --user verify cachyos-review.timer cachyos-health.timer
-systemctl --user enable --now cachyos-review.timer cachyos-health.timer
-systemctl --user list-timers --no-pager cachyos-review.timer cachyos-health.timer
+systemd-analyze --user verify cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer
+systemctl --user enable --now cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer
+systemctl --user list-timers --no-pager cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer

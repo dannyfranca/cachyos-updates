@@ -1,4 +1,5 @@
 [Unit]
+PartOf=graphical-session.target
 Description=Offer a weekly update review
 
 [Timer]
@@ -6,4 +7,4 @@ OnCalendar=Sun *-*-* 09:00:00
 Persistent=true
 
 [Install]
-WantedBy=timers.target
+WantedBy=graphical-session.target

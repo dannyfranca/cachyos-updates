@@ -1,0 +1,8 @@
+[Unit]
+Description=Update system Flatpaks in the desktop session
+After=graphical-session.target
+OnFailure=cachyos-flatpak-error.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak update --system --noninteractive -y
