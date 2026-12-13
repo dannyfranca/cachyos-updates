@@ -36,7 +36,7 @@ echo true > "$work/gear"
 ./install.sh --user-only
 grep -qx false "$work/gear"
 grep -q '"AurEnabled": false' "$shelly"
-grep -q 'MinimumReleaseAge = 7d' "$paru_file"
+grep -q 'MinimumReleaseAge = 72h' "$paru_file"
 sed -i -e 's/10/20/' -e 's/"TrayEnabled": false/"TrayEnabled": null/' "$shelly"
 for file in systemd/user/*; do
     cmp "$file" "$HOME/.config/systemd/user/${file##*/}"

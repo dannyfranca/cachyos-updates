@@ -1,6 +1,6 @@
 [Unit]
 After=graphical-session.target
-Description=Record AUR revisions for the seven-day wait
+Description=Record AUR revisions for the 72-hour wait
 
 [Service]
 Type=oneshot

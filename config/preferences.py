@@ -24,7 +24,7 @@ def write(path, content):
 def with_age(text):
     if re.search(r"(?im)^\s*MinimumReleaseAgeExclude\s*=", text):
         raise ValueError("Review the existing Paru age exclusions.")
-    setting = "MinimumReleaseAge = 7d"
+    setting = "MinimumReleaseAge = 72h"
     if re.search(r"(?im)^\s*MinimumReleaseAge\s*=", text):
         return re.sub(r"(?im)^[ \t]*MinimumReleaseAge\s*=.*$", setting, text)
     updated, count = re.subn(r"(?im)^\[options\][ \t]*$", "[options]\n" + setting, text, count=1)

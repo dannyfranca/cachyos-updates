@@ -72,13 +72,13 @@ class Policy(unittest.TestCase):
                 git("commit", "-qm", "Release")
                 with patch("time.time", return_value=100 + day * 86400):
                     ready, waiting = scan()
-                    if day < 7:
+                    if day < 3:
                         self.assertFalse(ready)
-                        self.assertEqual(waiting["sample"], 604900)
+                        self.assertEqual(waiting["sample"], 100 + 72 * 3600)
                     else:
                         self.assertEqual(set(ready), {"sample", "part"})
-                        self.assertEqual(ready["sample"][1], f"{latest - 7}-1")
-                    if day == 7:
+                        self.assertEqual(ready["sample"][1], f"{latest - 3}-1")
+                    if day == 3:
                         offer = ready
                     if day == 9:
                         update(offer)
@@ -98,8 +98,8 @@ class Policy(unittest.TestCase):
             updates["observe"]("ledger", "3.0.0", "abc", 1)
             self.assertFalse(scan(1, "a"))
             self.assertFalse(scan(2, "b"))
-            self.assertFalse(scan(604801, "b"))
-            self.assertEqual(scan(604802, "b"), {"sample": ["1", "2", "sample", "b"]})
+            self.assertFalse(scan(2 + 72 * 3600 - 1, "b"))
+            self.assertEqual(scan(2 + 72 * 3600, "b"), {"sample": ["1", "2", "sample", "b"]})
             self.assertEqual(updates["observe"]("ledger", "3.0.0", "abc", 3), [("3.0.0","abc",604801)])
 
     def test_mismatched_archives(self):
@@ -215,9 +215,10 @@ class Policy(unittest.TestCase):
     def test_preserve_paru_settings(self):
         change = preferences["with_age"]
         config = "[options]\nProvides\n[bin]\nFileManager = vim\n"
-        expected = "[options]\nMinimumReleaseAge = 7d\nProvides\n[bin]\nFileManager = vim\n"
+        expected = "[options]\nMinimumReleaseAge = 72h\nProvides\n[bin]\nFileManager = vim\n"
         self.assertEqual(change(config), expected)
         self.assertEqual(change(expected), expected)
+        self.assertEqual(change(expected.replace("72h", "7d")), expected)
         self.assertRaises(ValueError, change, config + "MinimumReleaseAgeExclude = *\n")
 
     def test_restart_threshold_and_alert_limit(self):

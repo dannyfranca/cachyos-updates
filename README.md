@@ -10,8 +10,8 @@ This is a personal setup for CachyOS with KDE Plasma. Read the scripts before yo
 | --- | --- | --- |
 | Pacman repositories | After boot and daily at 02:00, with up to 45 minutes of delay | Download the full upgrade. Apply it when you restart or shut down. |
 | System Flatpaks | Daily between 03:00 and 03:30 | Install updates automatically. |
-| Ledger Wallet AppImage | Daily between 04:00 and 04:30 | Verify the signed checksum. Install the newest eligible release. |
-| AUR | Daily between 05:00 and 05:30 | Save the available build scripts and start the wait for each revision. |
+| Ledger Wallet AppImage | Daily between 04:00 and 04:30 | Verify the signed checksum. Install the newest release that has waited seven days. |
+| AUR | Daily between 05:00 and 05:30 | Save the available build scripts and start a 72-hour wait for each revision. |
 | AUR | Sunday at 09:00 | Offer an Update button for the eligible batch. |
 | Other AppImages | Sunday at 09:00 | Report pending updates that Gear Lever finds. |
 | System status | Each hour | Report failures. Remind you once a day if updates have waited 72 hours. |
@@ -38,7 +38,7 @@ cd cachyos-updates
 
 The installer uses sudo for the system files. It installs Snapper support first. Then it installs [CachyOS Recovery](https://wiki.cachyos.org/features/cachyos_recovery/) and [pacman-offline](https://github.com/eworm-de/pacman-offline). It checks the recovery files and, with Secure Boot enabled, their signatures. It enables the timers after these checks.
 
-The installer saves the affected desktop settings in `~/.local/state/cachyos-updates/preferences.json`. It disables the Shelly tray, AUR, AppImage and Flatpak views in existing settings. It disables Gear Lever background checks. It sets `MinimumReleaseAge = 7d` in your Paru configuration. Run `./install.sh` again after you pull changes. Use `./install.sh --user-only` to install only the desktop components.
+The installer saves the affected desktop settings in `~/.local/state/cachyos-updates/preferences.json`. It disables the Shelly tray, AUR, AppImage and Flatpak views in existing settings. It disables Gear Lever background checks. It sets `MinimumReleaseAge = 72h` in your Paru configuration. Run `./install.sh` again after you pull changes. Use `./install.sh --user-only` to install only the desktop components.
 
 ## Check the installation
 
@@ -54,13 +54,13 @@ At a convenient restart, check that you can open CachyOS Recovery from the boot 
 
 ## Review updates
 
-The seven-day wait applies to AUR and Ledger Wallet. Repository packages and system Flatpaks do not wait. The clock starts when this computer first sees each revision or signed checksum. A later publication date extends the wait. A new version has its own clock. If a different file replaces the same version, the wait for that version starts again.
+AUR revisions wait 72 hours. Ledger Wallet releases wait seven days. Repository packages and system Flatpaks do not wait. The clock starts when this computer first sees each revision or signed checksum. A later publication date extends the wait. A new version has its own clock. If a different file replaces the same version, the wait for that version starts again.
 
-For example, assume the daily checks see version 1 on Monday and version 2 on Tuesday. On the next Monday, version 1 qualifies. On Tuesday, version 2 qualifies. Newer versions can arrive each day. The Sunday notification offers the newest eligible version. The first offer can take up to two weeks. Missed checks can increase this time.
+For example, the daily AUR check sees version 1 on Monday and version 2 on Tuesday. Version 1 qualifies on Thursday and version 2 on Friday. The Sunday notification offers the newest eligible version. The first offer can take up to ten days from discovery. Missed checks can increase this time.
 
 Select **Update** in the weekly AUR notification. Konsole opens and checks the list again. The updater checks the installed version and the Git history. It builds the exact revision in the offer with makepkg. It checks the package names and versions before it runs pacman. Enter your sudo password in Konsole if requested. You do not need to type a command. Long builds and dependencies can require another password prompt.
 
-**Update skips manual review of AUR build scripts.** These scripts run as your user and can access your files. The seven-day delay does not prove that a package is safe. For manual review, run `~/.local/bin/cachyos-updates review`. Inspect the files in the directory shown before you approve each build.
+**Update skips manual review of AUR build scripts.** These scripts run as your user and can access your files. The 72-hour delay does not prove that a package is safe. For manual review, run `~/.local/bin/cachyos-updates review`. Inspect the files in the directory shown before you approve each build.
 
 The notification expires after one day. If you dismiss an offer or a build fails, the next Sunday check offers the eligible batch again. Other AppImage notifications have no Update button. The scheduler never opens the Gear Lever window.
 

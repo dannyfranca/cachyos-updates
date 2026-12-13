@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 import sqlite3
-from cachyos_history import WEEK, observe
+from cachyos_history import observe
 import re
 import subprocess
 import sys
@@ -147,7 +147,7 @@ def offer(aur):
         body = ", ".join(aur) + "\nUpdate skips manual review of the build scripts."
     else:
         title = "AUR update test"
-        body = "Click Update to check the seven-day rule in Konsole. Nothing will be installed."
+        body = "Click Update to check the 72-hour rule in Konsole. Nothing will be installed."
     try:
         action = output("notify-send", "-a", "CachyOS updates", "-i", "system-software-update",
                         "-t", "86400000", "-A", "update=Update", "--", title, html.escape(body),
@@ -251,7 +251,7 @@ def build_batch(targets, manual=False):
 
 
 def update_batch(offered):
-    print("Checking AUR versions and the seven-day wait…", flush=True)
+    print("Checking AUR versions and the 72-hour wait…", flush=True)
     ready, waiting = scan_aur(offered or None)
     if not offered:
         print("\nNotification test complete. No packages changed.")
