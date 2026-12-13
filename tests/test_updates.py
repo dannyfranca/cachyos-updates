@@ -1,3 +1,4 @@
+import json
 import runpy
 import subprocess
 import tempfile
@@ -18,7 +19,9 @@ class Policy(unittest.TestCase):
                 ("changed", cutoff, "3"), ("source-git", 1, "2"), ("unknown", 0, "2")]
         records = [dict(Name=name, LastModified=date, Version=v) for name, date, v in rows]
         candidates = {name: ("1", "2") for name, _, _ in rows}
-        self.assertEqual(updates["eligible"](candidates, records, now), ["ok"])
+        ready, waiting = updates["classify"](candidates, records, now)
+        self.assertEqual(ready, {"ok": ("1", "2")})
+        self.assertEqual(waiting, {"new": now + 1})
 
     def test_explicit_targets_and_dependency_guard(self):
         args = updates["review_command"](["example"])
@@ -33,7 +36,7 @@ class Policy(unittest.TestCase):
                 self.assertEqual(weekly("notify"), 0)
                 call.assert_not_called()
 
-    def test_passive_notice_only_for_new_versions(self):
+    def test_offer_only_for_new_versions(self):
         weekly = updates["weekly"]
         pending = {"example": ("1", "2")}
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
@@ -43,10 +46,72 @@ class Policy(unittest.TestCase):
                 weekly("notify")
                 call.assert_called_once()
                 self.assertEqual(call.call_args.args[0][0], "notify-send")
-                self.assertNotIn("-A", call.call_args.args[0])
+                self.assertIn("update=Update", call.call_args.args[0])
                 pending["example"] = ("1", "3")
                 weekly("notify")
                 self.assertEqual(call.call_count, 2)
+
+    def test_open_konsole_only_on_update(self):
+        offer = updates["offer"]
+        with patch.object(subprocess, "run") as run:
+            with patch.dict(offer.__globals__, output=lambda *a, **kw: ""):
+                offer({"sample": ("1", "2")})
+                run.assert_not_called()
+            with patch.dict(offer.__globals__, output=lambda *a, **kw: "update"):
+                offer({"sample": ("1", "2")})
+                command = run.call_args.args[0]
+                self.assertEqual(command[:3], ["konsole", "--nofork", "-e"])
+                self.assertEqual(command[-2], "update")
+                self.assertEqual(json.loads(command[-1]), {"sample": ["1", "2"]})
+
+    def test_appimage_notice_has_no_button(self):
+        report = updates["report"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(report.__globals__, CACHE=Path(tmp)):
+            with patch.object(subprocess, "check_output", return_value="") as call:
+                report({}, ["Editor"])
+                self.assertNotIn("-A", call.call_args.args[0])
+
+    def test_clicked_batch_excludes_new_or_changed_targets(self):
+        update = updates["update_batch"]
+        ready = {"keep": ("1", "2"), "new": ("1", "2"), "changed": ("1", "3")}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                update.__globals__, STATE=Path(tmp), scan_aur=lambda: (ready, {}),
+                output=lambda *a: "keep 2"):
+            with patch.object(subprocess, "run") as run:
+                update({"keep": ["1", "2"], "changed": ["1", "2"], "gone": ["1", "2"]})
+                command = run.call_args.args[0]
+                self.assertEqual(command[0], "paru")
+                self.assertEqual(command[command.index("--") + 1:], ["keep"])
+                self.assertEqual(command[command.index("--minimumreleaseage") + 1], "7d")
+                self.assertIn("--batchinstall", command)
+                self.assertIn("--noconfirm", command)
+                self.assertIn("--skipreview", command)
+                self.assertNotIn("--sudoloop", command)
+
+    def test_preview_and_stale_offer_cannot_install(self):
+        update = updates["update_batch"]
+        with patch.dict(update.__globals__, scan_aur=lambda: ({"ready": ("1", "2")}, {})):
+            with patch.object(subprocess, "run") as run:
+                update({})
+                update({"stale": ["1", "2"]})
+                self.assertEqual([call.args[0][0] for call in run.call_args_list], ["logger"])
+
+    def test_failed_offline_upgrade_blocks_install(self):
+        update = updates["update_batch"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                update.__globals__, STATE=Path(tmp), scan_aur=lambda: ({"sample": ("1", "2")}, {})):
+            (Path(tmp) / "pacman-offline.failed").touch()
+            with patch.object(subprocess, "run") as run:
+                self.assertRaises(RuntimeError, update, {"sample": ["1", "2"]})
+                run.assert_not_called()
+
+    def test_check_installed_version_after_paru(self):
+        update = updates["update_batch"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                update.__globals__, STATE=Path(tmp), scan_aur=lambda: ({"sample": ("1", "2")}, {}),
+                output=lambda *a: "sample 1"):
+            with patch.object(subprocess, "run"):
+                self.assertRaises(RuntimeError, update, {"sample": ["1", "2"]})
 
     def test_skip_ledger_in_weekly_report(self):
         check = updates["app_updates"]

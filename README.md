@@ -11,7 +11,7 @@ This is a personal setup for CachyOS with KDE Plasma. Read the scripts before yo
 | Pacman repositories | After boot and daily at 02:00, with up to 45 minutes of delay | Download the full upgrade. Apply it when you restart or shut down. |
 | System Flatpaks | Daily between 03:00 and 03:30 | Install updates automatically. |
 | Ledger Wallet AppImage | Daily between 04:00 and 04:30 | Verify the signed checksum. Install the latest release after seven days. |
-| AUR | Sunday at 09:00 | Report each eligible version once. Wait at least seven days after the last AUR change. |
+| AUR | Sunday at 09:00 | Offer an Update button for the batch. Wait at least seven days after the last AUR change. |
 | Other AppImages | Sunday at 09:00 | Report pending updates that Gear Lever finds. |
 | System status | Each hour | Report failures. Remind you once a day if updates have waited 72 hours. |
 
@@ -22,7 +22,7 @@ All times are local. The desktop timers run after login if you missed them. The 
 - Use Btrfs with the root subvolume `@`, an EFI partition at `/boot`, systemd-boot, `sdboot-manage` and mkinitcpio.
 - If Secure Boot is on, use enrolled sbctl keys in the default location. Install `sbsigntools` for `sbverify`.
 - Use the default pacman database and cache paths. Keep `/var/lib/pacman/sync` and `/var/lib` on the same file system. Check all enabled repositories. Each one participates in the upgrade.
-- Install Python 3, `python-cryptography`, Paru with `--minimumreleaseage`, Flatpak and `notify-send`. Install [Gear Lever](https://github.com/mijorus/gearlever) with Flatpak. Use a version that supports `--list-updates --json` and `--list-installed --json`.
+- Install Python 3, `python-cryptography`, Paru with `--minimumreleaseage`, Flatpak, Konsole and `notify-send`. Install [Gear Lever](https://github.com/mijorus/gearlever) with Flatpak. Use a version that supports `--list-updates --json` and `--list-installed --json`.
 - Start with a fully updated system. Check [Arch news](https://archlinux.org/news/) and [CachyOS announcements](https://discuss.cachyos.org/) for manual steps. Finish any pending offline update first.
 
 ## Install
@@ -53,9 +53,13 @@ At a convenient restart, check that you can open CachyOS Recovery from the boot 
 
 ## Review updates
 
-The scheduled jobs do not open a terminal or the Gear Lever window. A notification needs no response. The weekly job reports new exceptions. It stays silent if the list does not change.
+Select **Update** in the weekly AUR notification. Konsole opens and checks the list again. It skips packages if the installed or proposed version changed. Paru starts automatically. Enter your sudo password in Konsole if requested. You do not need to type a command. The window closes after the version check. Long builds and dependencies can require another password prompt.
 
-Run `~/.local/bin/cachyos-updates check` to list exceptions. Run `~/.local/bin/cachyos-updates review` to inspect eligible AUR updates in Paru. AUR build scripts can run arbitrary commands. The scheduler never runs them.
+**Update skips manual review of AUR build scripts.** These scripts run as your user and can access your files. The seven-day delay does not prove that a package is safe. For manual review, dismiss the notification and run `~/.local/bin/cachyos-updates review` instead.
+
+The weekly check offers the eligible batch when it finds a new eligible version. It does not start Paru installation if you dismiss the notification. Other AppImage notifications have no Update button. The scheduler never opens the Gear Lever window.
+
+Run `~/.local/bin/cachyos-updates check` to list pending items. Run `~/.local/bin/cachyos-updates test-notification` to try the Update button. The test checks the real package list and shows the earliest eligible times. It never installs packages or asks for a password.
 
 - Use Shelly to add or remove repository packages. A pacman transaction cancels a pending offline update. The next check prepares a new one.
 - Use `paru -S --aur --review PACKAGE` for new AUR packages. Inspect the PKGBUILD, patches and install scripts. Paru checks dependencies again and can stop a batch if a dependency is too new. Wait for the next review.

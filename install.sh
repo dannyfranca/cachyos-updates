@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ $EUID != 0 ]] || { echo "Run as a desktop user." >&2; exit 1; }
-for tool in paru flatpak notify-send python3; do command -v "$tool" >/dev/null; done
+for tool in paru flatpak notify-send konsole python3; do command -v "$tool" >/dev/null; done
 /usr/bin/python3 -c 'import cryptography'
 flatpak info it.mijorus.gearlever >/dev/null
 paru --help | grep -- --minimumreleaseage >/dev/null

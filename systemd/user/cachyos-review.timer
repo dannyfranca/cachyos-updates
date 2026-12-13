@@ -1,6 +1,6 @@
 [Unit]
 PartOf=graphical-session.target
-Description=Report updates that need attention
+Description=Offer AUR updates and report other AppImage updates
 
 [Timer]
 OnCalendar=Sun *-*-* 09:00:00
