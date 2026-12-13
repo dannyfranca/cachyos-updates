@@ -27,10 +27,32 @@ class Policy(unittest.TestCase):
 
     def test_no_eligible_updates(self):
         weekly = updates["weekly"]
-        with patch.dict(weekly.__globals__, aur_updates=lambda: {}, app_updates=lambda: []):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                weekly.__globals__, aur_updates=lambda: {}, app_updates=lambda: [], CACHE=Path(tmp)):
             with patch.object(subprocess, "check_output") as call:
                 self.assertEqual(weekly("notify"), 0)
                 call.assert_not_called()
+
+    def test_passive_notice_only_for_new_versions(self):
+        weekly = updates["weekly"]
+        pending = {"example": ("1", "2")}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                weekly.__globals__, aur_updates=lambda: pending, app_updates=lambda: [], CACHE=Path(tmp)):
+            with patch.object(subprocess, "check_output", return_value="") as call:
+                weekly("notify")
+                weekly("notify")
+                call.assert_called_once()
+                self.assertEqual(call.call_args.args[0][0], "notify-send")
+                self.assertNotIn("-A", call.call_args.args[0])
+                pending["example"] = ("1", "3")
+                weekly("notify")
+                self.assertEqual(call.call_count, 2)
+
+    def test_skip_ledger_in_weekly_report(self):
+        check = updates["app_updates"]
+        data = '{"schema_version":1,"updates":[{"name":"Ledger Wallet"},{"name":"Editor"}]}'
+        with patch.dict(check.__globals__, output=lambda *a, **kw: data):
+            self.assertEqual(check(), ["Editor"])
 
     def test_preserve_paru_settings(self):
         change = preferences["with_age"]

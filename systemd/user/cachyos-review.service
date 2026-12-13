@@ -5,4 +5,4 @@ Description=Check AUR and AppImage updates
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/cachyos-updates notify
-TimeoutStartSec=infinity
+TimeoutStartSec=10min

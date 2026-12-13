@@ -1,0 +1,9 @@
+[Unit]
+Description=Verify and update the Ledger Wallet AppImage
+After=graphical-session.target
+OnFailure=cachyos-ledger-error.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/cachyos-ledger
+TimeoutStartSec=20min

@@ -1,6 +1,6 @@
 [Unit]
 PartOf=graphical-session.target
-Description=Offer a weekly update review
+Description=Report updates that need attention
 
 [Timer]
 OnCalendar=Sun *-*-* 09:00:00

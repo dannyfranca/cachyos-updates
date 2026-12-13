@@ -1,6 +1,6 @@
 # CachyOS updates
 
-Prepare a full system update each day. Install it at the next restart or shutdown. Review AUR packages and AppImages once a week.
+Prepare a full system update each day. Install it at the next restart or shutdown. Update system Flatpaks and Ledger Wallet in the background. Report packages that need attention.
 
 This is a personal setup for CachyOS with KDE Plasma. Read the scripts before you install them. Keep a separate backup of your data.
 
@@ -10,18 +10,19 @@ This is a personal setup for CachyOS with KDE Plasma. Read the scripts before yo
 | --- | --- | --- |
 | Pacman repositories | After boot and daily at 02:00, with up to 45 minutes of delay | Download the full upgrade. Apply it when you restart or shut down. |
 | System Flatpaks | Daily between 03:00 and 03:30 | Install updates automatically. |
-| AUR | Sunday at 09:00 | Show updates if the last AUR change is at least seven days old. Review the build files in Paru. |
-| AppImages | Sunday at 09:00 | Review updates in Gear Lever. |
+| Ledger Wallet AppImage | Daily between 04:00 and 04:30 | Verify the signed checksum. Install the latest release after seven days. |
+| AUR | Sunday at 09:00 | Report each eligible version once. Wait at least seven days after the last AUR change. |
+| Other AppImages | Sunday at 09:00 | Report pending updates that Gear Lever finds. |
 | System status | Each hour | Report failures. Remind you once a day if updates have waited 72 hours. |
 
-All times are local. The Flatpak and weekly timers run after login if you missed them. The system never starts a scheduled restart. Allow time for the update to finish when you shut down.
+All times are local. The desktop timers run after login if you missed them. The system never starts a scheduled restart. Allow time for the update to finish when you shut down.
 
 ## Requirements
 
 - Use Btrfs with the root subvolume `@`, an EFI partition at `/boot`, systemd-boot, `sdboot-manage` and mkinitcpio.
 - If Secure Boot is on, use enrolled sbctl keys in the default location. Install `sbsigntools` for `sbverify`.
 - Use the default pacman database and cache paths. Keep `/var/lib/pacman/sync` and `/var/lib` on the same file system. Check all enabled repositories. Each one participates in the upgrade.
-- Install Python 3, Paru with `--minimumreleaseage`, Flatpak, Konsole and `notify-send`. Install [Gear Lever](https://github.com/mijorus/gearlever) with Flatpak. Use a version that supports `--list-updates --json`.
+- Install Python 3, `python-cryptography`, Paru with `--minimumreleaseage`, Flatpak and `notify-send`. Install [Gear Lever](https://github.com/mijorus/gearlever) with Flatpak. Use a version that supports `--list-updates --json` and `--list-installed --json`.
 - Start with a fully updated system. Check [Arch news](https://archlinux.org/news/) and [CachyOS announcements](https://discuss.cachyos.org/) for manual steps. Finish any pending offline update first.
 
 ## Install
@@ -42,7 +43,7 @@ The installer saves the affected desktop settings in `~/.local/state/cachyos-upd
 
 ```sh
 systemctl list-timers pacman-offline-prepare.timer snapper-cleanup.timer
-systemctl --user list-timers cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer
+systemctl --user list-timers cachyos-review.timer cachyos-health.timer cachyos-flatpak.timer cachyos-ledger.timer
 sudo snapper -c root list
 flatpak run it.mijorus.gearlever --list-installed
 ~/.local/bin/cachyos-updates check
@@ -52,13 +53,23 @@ At a convenient restart, check that you can open CachyOS Recovery from the boot 
 
 ## Review updates
 
-Select **Review** in the weekly notification. You can also run `~/.local/bin/cachyos-updates review`. The check command only lists updates. The review command asks before it starts Paru or opens Gear Lever.
+The scheduled jobs do not open a terminal or the Gear Lever window. A notification needs no response. The weekly job reports new exceptions. It stays silent if the list does not change.
+
+Run `~/.local/bin/cachyos-updates check` to list exceptions. Run `~/.local/bin/cachyos-updates review` to inspect eligible AUR updates in Paru. AUR build scripts can run arbitrary commands. The scheduler never runs them.
 
 - Use Shelly to add or remove repository packages. A pacman transaction cancels a pending offline update. The next check prepares a new one.
 - Use `paru -S --aur --review PACKAGE` for new AUR packages. Inspect the PKGBUILD, patches and install scripts. Paru checks dependencies again and can stop a batch if a dependency is too new. Wait for the next review.
 - The delay uses the AUR modification time. It does not verify upstream downloads. The weekly check omits development packages such as `-git`. Paru exempts these packages from its age check. Review them separately. A frequently updated package can remain on hold. Check `paru -Qua` for pending versions.
-- Integrate each standalone AppImage in Gear Lever and check its update source. Verify the publisher before you approve an update. The seven-day rule applies only to the AUR.
+- Other AppImages need a verified update source. The weekly check only lists available updates for these apps. It does not apply an age filter to them.
 - Only system Flatpaks update automatically. The timer runs in your desktop session. Your account needs permission to update system Flatpaks through polkit. Restart running apps to use their new versions.
+
+## Ledger Wallet
+
+This job applies only to an existing Ledger Wallet AppImage in `~/AppImages` with a Gear Lever launcher. It skips a running wallet and tries again the next day. It never starts the wallet.
+
+The job reads the version and release date from [Ledger's Linux feed](https://download.live.ledger.com/latest-linux.yml). It waits seven days from the published date. It verifies [Ledger's signed checksums](https://www.ledger.com/ledger-live/lld-signatures) with the [public key in Ledger's desktop updater](https://github.com/LedgerHQ/ledger-live/blob/main/apps/ledger-live-desktop/src/main/updater/ledger-pubkey.ts). The key is part of the script. The signature covers the checksum list. It does not cover the release date.
+
+The job checks the SHA-512 digest before it replaces the AppImage. It keeps the file path and updates the launcher version. If no upgrade qualifies, it checks the installed file. If verification fails, check the log before you use the wallet.
 
 ## Offline updates and recovery
 
@@ -72,7 +83,7 @@ Use these commands for a failed update. The offline installation log can be in t
 
 ```sh
 journalctl -u pacman-offline-prepare -u pacman-offline --since '7 days ago'
-journalctl --user -u cachyos-review -u cachyos-health -u cachyos-flatpak --since '7 days ago'
+journalctl --user -u cachyos-review -u cachyos-health -u cachyos-flatpak -u cachyos-ledger --since '7 days ago'
 sudo systemctl start pacman-offline-prepare.service
 ```
 

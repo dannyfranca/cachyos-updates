@@ -2,7 +2,6 @@
 import argparse
 import html
 import json
-import os
 import re
 import subprocess
 import sys
@@ -64,17 +63,24 @@ def app_updates():
     data = json.loads(output(*GEAR, "--list-updates", "--json", timeout=300))
     if data["schema_version"] != 1:
         raise ValueError("Check the Gear Lever JSON format.")
-    return [re.sub(r"[^ \w.+()-]", "", item["name"]) for item in data["updates"]]
+    return [re.sub(r"[^ \w.+()-]", "", item["name"]) for item in data["updates"]
+            if item["name"] != "Ledger Wallet"]
 
 
-def alert(title, body, review=False):
-    args = ["notify-send", "-a", "CachyOS updates", "-i", "system-software-update"]
-    if review:
-        args += ["-A", "review=Review", "-t", "0"]
-    action = output(*args, "--", title, html.escape(body), timeout=None)
-    if review and action == "review":
-        os.execlp("konsole", "konsole", "--nofork", "--hold", "-e",
-                  str(Path(__file__).resolve()), "review")
+def alert(title, body):
+    output("notify-send", "-a", "CachyOS updates", "-i", "system-software-update",
+           "--", title, html.escape(body))
+
+
+def report(lines):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    previous = CACHE / "reported"
+    known = previous.read_text().splitlines() if previous.exists() else []
+    changed = [line for line in lines if line not in known]
+    if changed:
+        summary = changed if len(changed) <= 8 else changed[:6] + [f"Plus {len(changed)-6} more."]
+        alert("Updates that need attention", "\n".join(summary))
+    previous.write_text("\n".join(lines))
 
 
 def review_command(names):
@@ -94,20 +100,18 @@ def weekly(mode):
             return None
 
     aur = check("AUR", aur_updates) or {}
-    apps = check("AppImage", app_updates) or []
-    lines = [f"{name}  {old} → {new}" for name, (old, new) in aur.items()]
-    lines += [f"{name} (AppImage)" for name in apps] + errors
-    print("\n".join(lines) or "No eligible updates.")
-    if mode == "notify" and lines:
-        summary = lines if len(lines) <= 8 else lines[:6] + [f"Plus {len(lines)-6} more."]
-        alert("Weekly update review", "\n".join(summary), bool(aur or apps))
     if mode == "review":
-        if aur and input("Review AUR changes in Paru? [y/N] ").lower() == "y":
-            if subprocess.call(review_command(aur)):
-                print("Paru stopped. Check the dependency ages and errors above.")
-                errors.append("AUR transaction stopped.")
-        if apps and input("Open Gear Lever to review AppImages? [y/N] ").lower() == "y":
-            subprocess.run(GEAR, check=True)
+        if aur:
+            return subprocess.call(review_command(aur))
+        if not errors:
+            print("No eligible AUR updates.")
+        return int(bool(errors))
+    apps = check("AppImage", app_updates) or []
+    lines = [f"AUR review required: {name} {new}" for name, (_, new) in aur.items()]
+    lines += [f"No automatic updater: {name} (AppImage)" for name in apps] + errors
+    print("\n".join(lines) or "No updates need attention.")
+    if mode == "notify":
+        report(lines)
     return int(bool(errors))
 
 

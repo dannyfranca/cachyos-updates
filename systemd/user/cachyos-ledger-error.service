@@ -1,0 +1,6 @@
+[Unit]
+Description=Report a failed Ledger Wallet check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/notify-send -a "CachyOS updates" "Ledger Wallet check failed" "Check the user log for cachyos-ledger.service."

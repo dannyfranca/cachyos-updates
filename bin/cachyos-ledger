@@ -1,0 +1,120 @@
+#!/usr/bin/python3
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+DOWNLOAD = "https://download.live.ledger.com/"
+SIGNATURES = "https://resources.live.ledger.app/public_resources/signatures/"
+# Pin the key from Ledger's desktop updater independently of the download server.
+KEY = serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
+MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEN7qcsG6bogi1nkD3jnMWS813wWguYEcI
+CRcijSvFskSFjHB5la4xUt+Omb2t6iUwop+JRy+EUhy0UQ9p/cPsQA==
+-----END PUBLIC KEY-----
+""")
+WEEK = 7 * 86400
+
+
+def installed():
+    data = json.loads(subprocess.check_output(
+        ["flatpak", "run", "it.mijorus.gearlever", "--list-installed", "--json"],
+        timeout=90))
+    if data["schema_version"] != 1:
+        raise ValueError("Unknown Gear Lever format.")
+    entries = [item for item in data["installed"] if item["name"] == "Ledger Wallet"]
+    if len(entries) > 1:
+        raise ValueError("Multiple Ledger Wallet launchers.")
+    return entries[0] if entries else None
+
+
+def download(url, timeout):
+    return urlopen(Request(url, headers={"User-Agent": "cachyos-updates/1.0"}), timeout=timeout)
+
+
+def fetch(url):
+    with download(url, 30) as response:
+        return response.read(65536)
+
+
+def version(value):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
+        raise ValueError("Unexpected Ledger version.")
+    return tuple(map(int, value.split(".")))
+
+
+def release():
+    metadata = dict(line.split(": ", 1) for line in fetch(DOWNLOAD + "latest-linux.yml")
+                    .decode().splitlines() if line and not line.startswith(" ") and ": " in line)
+    date = datetime.fromisoformat(metadata["releaseDate"].strip("'"))
+    if not date.tzinfo:
+        raise ValueError("Missing release time zone.")
+    return metadata["version"], date.timestamp()
+
+
+def checksum(number):
+    version(number)
+    name = f"ledger-live-desktop-{number}"
+    url = SIGNATURES + name + ".sha512sum"
+    manifest = fetch(url)
+    KEY.verify(fetch(url + ".sig"), manifest, ec.ECDSA(hashes.SHA256()))
+    filename = name + "-linux-x86_64.AppImage"
+    digest, = [line.split()[0] for line in manifest.decode().splitlines()
+               if line.split()[1:] == [filename]]
+    return filename, digest
+
+
+def verify(path, expected):
+    with path.open("rb") as file:
+        if hashlib.file_digest(file, "sha512").hexdigest() != expected:
+            raise ValueError("Ledger Wallet does not match the signed checksum.")
+
+
+def update(app, now):
+    if not app or app["running"] is not False:
+        return
+    current = app["current_version"]
+    latest, published = release()
+    target = Path(app["path"])
+    desktop = Path.home() / ".local/share/applications" / app["desktop_id"]
+    if (desktop.parent != Path.home() / ".local/share/applications"
+            or desktop.is_symlink() or target.is_symlink() or not target.is_file()
+            or target.parent.resolve() != (Path.home() / "AppImages").resolve()):
+        raise ValueError("Unexpected Ledger installation path.")
+    original = desktop.read_text()
+    field = f"X-AppImage-Version={current}"
+    if field not in original.splitlines() or f"TryExec={target}" not in original.splitlines():
+        raise ValueError("Unexpected Ledger launcher.")
+    if version(latest) <= version(current) or now - published < WEEK:
+        verify(target, checksum(current)[1])
+        print("Ledger Wallet", current, "verified. No eligible upgrade.")
+        return
+    filename, digest = checksum(latest)
+    with tempfile.TemporaryDirectory(dir=target.parent) as work:
+        candidate = Path(work) / filename
+        with download(DOWNLOAD + filename, 120) as source, candidate.open("xb") as dest:
+            shutil.copyfileobj(source, dest)
+        verify(candidate, digest)
+        if installed() != app or desktop.read_text() != original:
+            return
+        candidate.chmod(0o755)
+        with tempfile.TemporaryDirectory(dir=desktop.parent) as folder:
+            launcher = Path(folder) / desktop.name
+            launcher.write_text(re.sub(r"(?m)^X-AppImage-Version=.*$", f"X-AppImage-Version={latest}", original))
+            shutil.copymode(desktop, launcher)
+            os.replace(candidate, target)
+            os.replace(launcher, desktop)
+    print("Updated Ledger Wallet to", latest)
+
+
+if __name__ == "__main__":
+    update(installed(), time.time())
