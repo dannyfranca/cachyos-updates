@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from cachyos_history import WEEK, observe
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -22,7 +23,7 @@ MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEN7qcsG6bogi1nkD3jnMWS813wWguYEcI
 CRcijSvFskSFjHB5la4xUt+Omb2t6iUwop+JRy+EUhy0UQ9p/cPsQA==
 -----END PUBLIC KEY-----
 """)
-WEEK = 7 * 86400
+
 
 
 def installed():
@@ -80,7 +81,7 @@ def verify(path, expected):
 
 
 def update(app, now):
-    if not app or app["running"] is not False:
+    if not app:
         return
     current = app["current_version"]
     latest, published = release()
@@ -94,11 +95,19 @@ def update(app, now):
     field = f"X-AppImage-Version={current}"
     if field not in original.splitlines() or f"TryExec={target}" not in original.splitlines():
         raise ValueError("Unexpected Ledger launcher.")
-    if version(latest) <= version(current) or now - published < WEEK:
-        verify(target, checksum(current)[1])
-        print("Ledger Wallet", current, "verified. No eligible upgrade.")
+    verify(target, checksum(current)[1])
+    if version(latest) <= version(current):
         return
+    history = observe("ledger", latest, checksum(latest)[1], now, published)
+    eligible = [(version(v), v, key) for v, key, due in history
+                if due <= now and version(current) < version(v) <= version(latest)]
+    if not eligible or app["running"] is not False:
+        print("Ledger Wallet", current, "verified. No upgrade now.")
+        return
+    _, latest, expected = max(eligible)
     filename, digest = checksum(latest)
+    if expected != digest:
+        raise ValueError("The signed checksum changed for Ledger Wallet.")
     with tempfile.TemporaryDirectory(dir=target.parent) as work:
         candidate = Path(work) / filename
         with download(DOWNLOAD + filename, 120) as source, candidate.open("xb") as dest:
@@ -111,8 +120,14 @@ def update(app, now):
             launcher = Path(folder) / desktop.name
             launcher.write_text(re.sub(r"(?m)^X-AppImage-Version=.*$", f"X-AppImage-Version={latest}", original))
             shutil.copymode(desktop, launcher)
+            backup = Path(work) / "previous"
+            os.link(target, backup)
             os.replace(candidate, target)
-            os.replace(launcher, desktop)
+            try:
+                os.replace(launcher, desktop)
+            except OSError:
+                os.replace(backup, target)
+                raise
     print("Updated Ledger Wallet to", latest)
 
 

@@ -14,35 +14,58 @@ marker_id() {
     stat -c '%i %y' "$marker"
 }
 
+prepared() {
+    is_pacman && [[ -f prepared && $(<prepared) == "$(marker_id)" ]]
+}
+
 case "$1" in
     prepare)
         mountpoint -q "$live"
-        [[ $(stat -c '%d:%i' "$live") == "$(stat -c '%d:%i' sync)" ]]
-        if is_pacman; then
-            pacman-offline -a
+        [[ $(stat -Lc '%d:%i' "$live") == "$(stat -Lc '%d:%i' candidate)" ]]
+        # Use the same include rules as pacman-offline.
+        sed -e '/^Include *= *\/etc\/pacman\.d\/offline\.conf$/s|^|#|' \
+            -e '/^#Include *= *\/etc\/pacman\.d\/offline-include\.conf$/s|^#||' \
+            /etc/pacman.conf > offline.conf
+        if prepared; then
+            # A mirror outage must not disarm the last verified update.
+            pacman --config "$state/offline.conf" -Syuw --noconfirm
+            prepared
         else
             [[ ! -L $marker && ! -e $marker ]]
-            rm -f pending
+            rm -f pending prepared
+            touch preparing
+            pacman-offline -y
         fi
-        rm -f prepared
-        ;;
-    staged)
         # The upstream package count pipeline can hide a solver failure.
-        pacman --sync --sysupgrade --print >/dev/null
-        if is_pacman; then
-            marker_id > prepared
-            [[ -f pending ]] || touch pending
-        else
-            rm -f pending
+        plan=$(pacman --config "$state/offline.conf" --sync --sysupgrade --print)
+        if [[ -z $plan ]]; then
+            if prepared; then pacman-offline -a; fi
+            [[ ! -L $marker && ! -e $marker ]]
+            rm -f pending prepared preparing
+            exit 0
         fi
+        is_pacman
+        [[ -s candidate/core.db && -s candidate/extra.db ]]
+        marker_id > prepared.next
+        mv --exchange -T candidate sync
+        mv -T prepared.next prepared
+        [[ -f pending ]] || touch pending
+        rm -f preparing
         ;;
     apply)
         is_pacman || exit 0
-        # Manual pacman-offline runs use the live databases.
-        if [[ -f prepared && $(<prepared) == "$(marker_id)" ]]; then
+        # Upstream normally sets this in ExecStart, after the snapshot.
+        action=reboot
+        if [[ -e /run/pacman-offline-poweroff ]]; then action=poweroff; fi
+        ln -sfn "/usr/lib/systemd/system/$action.target" /run/systemd/system/pacman-offline-failure.target
+        systemctl daemon-reload
+        if prepared; then
             [[ -s sync/core.db && -s sync/extra.db ]]
+            snapper --no-dbus -c root create --cleanup-algorithm number --description 'Before CachyOS offline update'
             mv --exchange -T sync "$live"
             rm -f prepared
+        elif [[ -e preparing ]]; then
+            exit 1
         fi
         touch /run/cachyos-updates-applying
         ;;
@@ -60,10 +83,11 @@ case "$1" in
             rm -f "$2.failed"
         else
             touch "$2.failed"
-            if [[ $2 == pacman-offline-prepare ]] && is_pacman; then
+            if is_pacman && { [[ $2 == pacman-offline ]] || { [[ -f preparing ]] && ! prepared; }; }; then
                 pacman-offline -a
             fi
         fi
+        rm -f preparing
         ;;
     *) exit 2 ;;
 esac

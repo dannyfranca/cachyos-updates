@@ -2,6 +2,10 @@
 import argparse
 import html
 import json
+import os
+import tempfile
+import sqlite3
+from cachyos_history import WEEK, observe
 import re
 import subprocess
 import sys
@@ -14,7 +18,6 @@ from pathlib import Path
 GEAR = ["flatpak", "run", "it.mijorus.gearlever"]
 STATE = Path("/var/lib/cachyos-updates")
 CACHE = Path.home() / ".local/state/cachyos-updates"
-WEEK = 7 * 86400
 DEVEL = ("-git", "-cvs", "-svn", "-bzr", "-darcs", "-always", "-hg", "-fossil")
 
 
@@ -22,34 +25,90 @@ def output(*args, timeout=120):
     return subprocess.check_output(args, text=True, timeout=timeout).strip()
 
 
-def classify(candidates, records, now):
-    updates, waiting = {}, {}
+PACKAGE = r"[a-zA-Z0-9@_+][a-zA-Z0-9@_.+-]*"
+
+
+def newer(left, right):
+    return int(output("vercmp", left, right)) > 0
+
+
+def repository(base):
+    if not re.fullmatch(PACKAGE, base):
+        raise ValueError("Invalid AUR package base.")
+    return CACHE / "git" / (base + ".git")
+
+
+def fetch_recipe(base):
+    repo = repository(base)
+    repo.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-C", str(repo)]
+    if not (repo / "HEAD").exists():
+        output(*git, "init", "--quiet", "--bare")
+    url = f"https://aur.archlinux.org/{base}.git"
+    output(*git, "fetch", "--quiet", "--no-tags", url, "+HEAD:refs/heads/observed")
+    return output(*git, "rev-parse", "refs/heads/observed")
+
+
+def validate_recipe(base, revision, name, version):
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Invalid AUR revision.")
+    content = output("git", "-C", str(repository(base)), "show", revision + ":.SRCINFO")
+    fields = [line.strip().split(" = ", 1) for line in content.splitlines() if " = " in line]
+    info = dict(fields)
+    epoch = info.get("epoch", "0")
+    expected = (epoch + ":" if epoch != "0" else "") + info["pkgver"] + "-" + info["pkgrel"]
+    if info["pkgbase"] != base or ["pkgname", name] not in fields or expected != version:
+        raise ValueError(f"Package metadata changed for {name}. Retry the check.")
+
+
+def classify(candidates, records, requested=None):
+    updates, waiting, heads = {}, {}, {}
     for item in records:
         name = item["Name"]
         if name not in candidates or name.endswith(DEVEL):
             continue
-        if item["Version"] != candidates[name][1] or item["LastModified"] <= 0:
+        old, latest = candidates[name]
+        base = item["PackageBase"]
+        if item["Version"] != latest or item["LastModified"] <= 0 or base.endswith(DEVEL):
             continue
-        available = item["LastModified"] + WEEK
-        if available <= now:
-            updates[name] = candidates[name]
-        else:
-            waiting[name] = available
+        if base not in heads:
+            heads[base] = fetch_recipe(base)
+        head = heads[base]
+        validate_recipe(base, head, name, latest)
+        now = time.time()
+        history = observe(f"aur/{base}/{name}", latest, head, now, item["LastModified"])
+        for version, revision, due in history:
+            if not newer(version, old) or newer(version, latest):
+                continue
+            if revision != head and subprocess.run(
+                    ["git", "-C", str(repository(base)), "merge-base", "--is-ancestor",
+                     revision, head], timeout=30).returncode:
+                continue
+            if due > now:
+                waiting[name] = min(due, waiting.get(name, due))
+                continue
+            candidate = [old, version, base, revision]
+            if requested is not None and requested.get(name) != candidate:
+                continue
+            if name not in updates or newer(version, updates[name][1]):
+                updates[name] = candidate
     return updates, waiting
 
 
-def scan_aur():
+def scan_aur(requested=None):
     process = subprocess.run(["paru", "-Qua", "--color", "never"], text=True,
-                             capture_output=True, timeout=120)
+                             capture_output=True, timeout=120, env={**os.environ, "LC_ALL": "C"})
     if process.returncode == 1 and not process.stdout and not process.stderr:
         return {}, {}
     if process.returncode:
         raise RuntimeError(process.stderr or "Paru failed.")
     candidates = {}
     for line in process.stdout.splitlines():
-        match = re.fullmatch(r"([a-zA-Z0-9@_+][a-zA-Z0-9@_.+-]*) (\S+) -> (\S+)", line)
+        match = re.fullmatch(rf"({PACKAGE}) (\S+) -> (\S+)( \[ignored\])?", line)
         if match:
-            name, old, new = match.groups()
+            name, old, new, ignored = match.groups()
+            if ignored or name.endswith(DEVEL):
+                continue
             candidates[name] = (old, new)
         elif line.strip():
             raise ValueError("Unexpected Paru output. Check paru -Qua.")
@@ -61,7 +120,7 @@ def scan_aur():
         with urllib.request.urlopen("https://aur.archlinux.org/rpc/v5/info?" + query,
                                     timeout=30) as response:
             records.extend(json.load(response)["results"])
-    return classify(candidates, records, time.time())
+    return classify(candidates, records, requested)
 
 
 def aur_updates():
@@ -89,8 +148,12 @@ def offer(aur):
     else:
         title = "AUR update test"
         body = "Click Update to check the seven-day rule in Konsole. Nothing will be installed."
-    action = output("notify-send", "-a", "CachyOS updates", "-i", "system-software-update",
-                    "-t", "0", "-A", "update=Update", "--", title, html.escape(body), timeout=None)
+    try:
+        action = output("notify-send", "-a", "CachyOS updates", "-i", "system-software-update",
+                        "-t", "86400000", "-A", "update=Update", "--", title, html.escape(body),
+                        timeout=86460)
+    except subprocess.TimeoutExpired:
+        return
     if action != "update":
         return
     print("Update selected. Opening Konsole.", flush=True)
@@ -106,21 +169,96 @@ def report(aur, exceptions):
     if changed:
         summary = changed if len(changed) <= 8 else changed[:6] + [f"Plus {len(changed)-6} more."]
         alert("Updates that need attention", "\n".join(summary))
-    versions = [f"{name} {new}" for name, (_, new) in aur.items()]
-    if any(line not in known for line in versions):
+    previous.write_text("\n".join(exceptions))
+    if aur:
         offer(aur)
-    previous.write_text("\n".join(versions + exceptions))
+
+
+def guard_system():
+    if (STATE / "pacman-offline.failed").exists():
+        raise RuntimeError("Finish the failed system upgrade first.")
+
+
+def build_archives(folder, destination, expected):
+    guard_system()
+    subprocess.run(["makepkg", "--syncdeps", "--noconfirm"], cwd=folder, check=True,
+                   env={**os.environ, "PKGDEST": str(destination), "PACMAN": "/usr/bin/pacman"})
+    archives = {}
+    for archive in destination.glob("*.pkg.tar*"):
+        if archive.name.endswith(".sig"):
+            continue
+        name, version = output("pacman", "-Qp", "--", str(archive)).split()
+        if expected.get(name) == version:
+            archives[name] = str(archive)
+    if archives.keys() != expected.keys():
+        raise RuntimeError("The built packages do not match the approved versions.")
+    return archives
+
+
+def install_archives(archives, targets):
+    guard_system()
+    installed = set(output("pacman", "-Q", "--", *archives).splitlines())
+    if any(f"{name} {targets[name][0]}" not in installed for name in archives):
+        raise RuntimeError("Installed packages changed during the build.")
+    subprocess.run(["sudo", "pacman", "-U", "--needed", "--noconfirm", "--",
+                    *archives.values()], check=True)
+    installed = set(output("pacman", "-Q", "--", *archives).splitlines())
+    missing = [name for name in archives if f"{name} {targets[name][1]}" not in installed]
+    if missing:
+        raise RuntimeError("Could not verify the update for " + ", ".join(missing))
+    print("Updated " + ", ".join(archives))
+
+
+def build_layers(pending, targets):
+    while pending:
+        archives, blocked = {}, []
+        for job in pending:
+            try:
+                archives.update(build_archives(*job))
+            except subprocess.CalledProcessError as err:
+                # makepkg status 8 can mean a dependency is in the same offer.
+                if err.cmd[0] != "makepkg" or err.returncode != 8:
+                    raise
+                blocked.append(job)
+        if not archives:
+            names = [name for _, _, expected in blocked for name in expected]
+            raise RuntimeError("Unresolved build dependencies for " + ", ".join(names))
+        install_archives(archives, targets)
+        pending = blocked
+
+
+def build_batch(targets, manual=False):
+    guard_system()
+    groups = {}
+    for name, (_, version, base, revision) in targets.items():
+        validate_recipe(base, revision, name, version)
+        groups.setdefault((base, revision), {})[name] = version
+    with tempfile.TemporaryDirectory(dir=CACHE) as work:
+        jobs = []
+        for index, ((base, revision), expected) in enumerate(groups.items()):
+            folder = Path(work) / str(index)
+            output("git", "clone", "--quiet", "--no-checkout", str(repository(base)), str(folder))
+            output("git", "-C", str(folder), "checkout", "--quiet", "--detach", revision)
+            if manual:
+                print(f"Review {base} at {revision} in {folder}.")
+                if input("Build this revision? [y/N] ").lower() != "y":
+                    return 1
+            destination = folder.parent / f"packages-{index}"
+            destination.mkdir()
+            jobs.append((folder, destination, expected))
+        build_layers(jobs, targets)
+    return 0
 
 
 def update_batch(offered):
     print("Checking AUR versions and the seven-day wait…", flush=True)
-    ready, waiting = scan_aur()
+    ready, waiting = scan_aur(offered or None)
     if not offered:
         print("\nNotification test complete. No packages changed.")
         if ready:
             print("Ready:", ", ".join(ready))
         if waiting:
-            print("\nEarliest update times if these versions do not change")
+            print("\nNext release times")
             for name, when in sorted(waiting.items(), key=lambda item: item[1]):
                 print(f"  {name:<28} {datetime.fromtimestamp(when):%a %d %b  %H:%M}")
         elif not ready:
@@ -128,39 +266,24 @@ def update_batch(offered):
         subprocess.run(["logger", "-t", "cachyos-updates",
                         f"Notification test finished. Ready {len(ready)}, waiting {len(waiting)}."])
         return
-    targets = [name for name, pair in ready.items() if offered.get(name) == list(pair)]
-    if not targets:
+    if not ready:
         print("The offered versions are no longer eligible. Nothing changed.")
         return
-    if (STATE / "pacman-offline.failed").exists():
-        raise RuntimeError("Finish the failed system upgrade first.")
-    print("Updating " + ", ".join(targets), flush=True)
-    subprocess.run(["paru", "-S", "--aur", "--needed", "--minimumreleaseage", "7d",
-                    "--batchinstall", "--skipreview", "--noconfirm", "--nopgpfetch",
-                    "--nouseask", "--", *targets], check=True)
-    installed = set(output("pacman", "-Q", "--", *targets).splitlines())
-    missing = [name for name in targets if f"{name} {ready[name][1]}" not in installed]
-    if missing:
-        raise RuntimeError("Could not verify the update for " + ", ".join(missing))
-    print("Updated " + ", ".join(targets))
+    print("Updating " + ", ".join(ready), flush=True)
+    build_batch(ready)
 
 
 def terminal(offered):
     try:
         update_batch(offered)
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as err:
+    except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as err:
         print(f"\nUpdate stopped. {err}", flush=True)
-        alert("AUR update stopped", "Check the error in Konsole. No automatic retry.")
+        alert("AUR update stopped", "Check the error in Konsole. The next weekly check will try again.")
         time.sleep(20)
         return 1
     print("\nThis window will close automatically.", flush=True)
     time.sleep(4 if offered else 12)
     return 0
-
-
-def review_command(names):
-    return ["paru", "-S", "--aur", "--needed", "--review",
-            "--minimumreleaseage", "7d", "--", *names]
 
 
 def weekly(mode):
@@ -169,21 +292,23 @@ def weekly(mode):
     def check(source, fetch):
         try:
             return fetch()
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as err:
+        except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as err:
             print(err, file=sys.stderr)
             errors.append(source + " check failed.")
             return None
 
     aur = check("AUR", aur_updates) or {}
+    if mode == "observe":
+        return int(bool(errors))
     if mode == "review":
         if aur:
-            return subprocess.call(review_command(aur))
+            return check("Build", lambda: build_batch(aur, manual=True)) or int(bool(errors))
         if not errors:
             print("No eligible AUR updates.")
         return int(bool(errors))
     apps = check("AppImage", app_updates) or []
     exceptions = [f"No automatic updater: {name} (AppImage)" for name in apps] + errors
-    lines = [f"AUR update ready: {name} {new}" for name, (_, new) in aur.items()] + exceptions
+    lines = [f"AUR update ready: {name} {data[1]}" for name, data in aur.items()] + exceptions
     print("\n".join(lines) or "No updates need attention.")
     if mode == "notify":
         report(aur, exceptions)
@@ -215,7 +340,7 @@ def health(now):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["check", "notify", "review", "health", "test-notification", "update"])
+    parser.add_argument("mode", choices=["observe", "check", "notify", "review", "health", "test-notification", "update"])
     parser.add_argument("batch", nargs="?")
     args = parser.parse_args()
     if args.mode == "health":

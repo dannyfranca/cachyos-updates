@@ -56,7 +56,7 @@ def configure(install):
         else:
             write(paru, old["paru"])
     elif not install:
-        print("Paru settings changed. Check the backup at", BACKUP)
+        print("Paru settings changed. Check the backup at", BACKUP.with_suffix(".previous"))
     for path in files:
         if not path.is_file() or path.name not in old["shelly"]:
             continue

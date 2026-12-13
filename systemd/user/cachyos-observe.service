@@ -1,0 +1,9 @@
+[Unit]
+After=graphical-session.target
+Description=Record AUR revisions for the seven-day wait
+
+[Service]
+Type=oneshot
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=%h/.local/bin/cachyos-updates observe
+TimeoutStartSec=20min

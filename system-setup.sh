@@ -13,11 +13,21 @@ timers=(pacman-offline-prepare.timer)
 if [[ $1 == uninstall ]]; then
     [[ -e $state/installed ]]
     systemctl disable --now "${timers[@]}"
+    systemctl stop pacman-offline-prepare.service
     if [[ $(readlink /system-update) == /var/cache/pacman/pkg ]]; then
         pacman-offline -a
     fi
-    rm -f "$prepare" "$apply" "$hook" "$helper" "$state/installed"
+    rm -f "$prepare" "$apply" "$hook" "$helper" "$state/installed" "$state/prepared" "$state/pending"
     systemctl daemon-reload
+    exit 0
+fi
+
+if [[ $1 == recover ]]; then
+    [[ -f $state/pacman-offline.failed ]]
+    pacman -Syu
+    remaining=$(pacman -Sup)
+    [[ -z $remaining ]]
+    rm -f "$state/pacman-offline.failed"
     exit 0
 fi
 
@@ -67,7 +77,7 @@ for file in "$image" "$image.extra.d/root.addon.efi"; do
     fi
 done
 
-install -d -m755 "$state/sync"
+install -d -m755 "$state/sync" "$state/candidate"
 touch "$state/installed"
 install -Dm755 bin/offline-state "$helper"
 install -Dm644 config/01-cachyos-updates.hook "$hook"

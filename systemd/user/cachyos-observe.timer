@@ -1,0 +1,11 @@
+[Unit]
+PartOf=graphical-session.target
+Description=Record AUR revisions each day
+
+[Timer]
+OnCalendar=05:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=graphical-session.target
